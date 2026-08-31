@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UniPrep Nigeria — Admin Question Manager</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+.admin-wrap{max-width:1100px;margin:auto;padding:32px 5%}.panel{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:24px;margin:18px 0}.form-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.field{display:grid;gap:7px}.field.full{grid-column:1/-1}.field input,.field select,.field textarea{width:100%;padding:12px;border:1px solid #d9e2ec;border-radius:10px;font:inherit}.field textarea{min-height:100px;resize:vertical}.check{display:flex;gap:8px;align-items:center}.btn{cursor:pointer}.status{padding:12px;border-radius:10px;background:#eef7f2;margin-top:14px}.danger{background:#fff1f1;color:#9b2226}.table-wrap{overflow:auto}.questions{width:100%;border-collapse:collapse}.questions th,.questions td{padding:11px;border-bottom:1px solid #edf0f4;text-align:left;font-size:13px}.badge{font-size:11px;padding:4px 7px;border-radius:20px;background:#eef7f2}.back{display:inline-block;margin-bottom:15px}
+@media(max-width:700px){.form-grid{grid-template-columns:1fr}.field.full{grid-column:auto}}
+</style>
+</head>
+<body>
+<header><div class="brand">🎓 UniPrep <span>Nigeria</span></div><nav><a href="index.html">Website</a></nav></header>
+<main class="admin-wrap">
+<a class="back" href="index.html">← Back to UniPrep</a>
+<p class="eyebrow">ADMIN QUESTION MANAGER</p>
+<h1>Add Post-UTME Question</h1>
+<p>Questions marked as verified should only be used when you have reliable permission/source evidence.</p>
+
+<section class="panel">
+<form id="questionForm">
+<div class="form-grid">
+<div class="field"><label>University</label><select id="university" required><option>Loading…</option></select></div>
+<div class="field"><label>Year / Collection</label><select id="year"><option value="">Select after university</option></select></div>
+<div class="field"><label>Subject</label><select id="subject" required></select></div>
+<div class="field"><label>Topic</label><input id="topic" placeholder="e.g. Cell Biology"></div>
+<div class="field"><label>Difficulty</label><select id="difficulty"><option>Easy</option><option selected>Medium</option><option>Hard</option></select></div>
+<div class="field"><label>Question type</label><select id="type"><option>Practice Question</option><option>Verified Past Question</option></select></div>
+<div class="field full"><label>Question</label><textarea id="question" required placeholder="Enter question"></textarea></div>
+<div class="field"><label>Option A</label><input id="a" required></div>
+<div class="field"><label>Option B</label><input id="b" required></div>
+<div class="field"><label>Option C</label><input id="c" required></div>
+<div class="field"><label>Option D</label><input id="d" required></div>
+<div class="field"><label>Correct answer</label><select id="answer"><option>A</option><option>B</option><option>C</option><option>D</option></select></div>
+<div class="field"><label>Source</label><input id="source" placeholder="Source/reference"></div>
+<div class="field full"><label>Explanation</label><textarea id="explanation" placeholder="Explain the answer"></textarea></div>
+<label class="check full"><input type="checkbox" id="publish"> Publish immediately</label>
+</div>
+<button class="btn primary" type="submit">Save Question</button>
+<div id="status"></div>
+</form>
+</section>
+
+<section class="panel">
+<h2>Recent questions</h2>
+<div class="table-wrap"><table class="questions"><thead><tr><th>Question</th><th>University</th><th>Subject</th><th>Year</th><th>Type</th><th>Published</th></tr></thead><tbody id="questionRows"><tr><td colspan="6">Loading…</td></tr></tbody></table></div>
+</section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+const client=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=id=>document.getElementById(id);
+let universities=[],subjects=[],years=[];
+async function load(){
+ const [u,s]=await Promise.all([
+   client.from('universities').select('id,name,short_name').eq('is_active',true).order('name'),
+   client.from('subjects').select('id,name').order('name')
+ ]);
+ if(u.error){setStatus(u.error.message,true);return}
+ if(s.error){setStatus(s.error.message,true);return}
+ universities=u.data||[]; subjects=s.data||[];
+ $('university').innerHTML='<option value="">Select university</option>'+universities.map(x=>`<option value="${x.id}">${x.short_name?x.short_name+' — ':''}${x.name}</option>`).join('');
+ $('subject').innerHTML='<option value="">Select subject</option>'+subjects.map(x=>`<option value="${x.id}">${x.name}</option>`).join('');
+ await loadQuestions();
+}
+$('university').onchange=async()=>{
+ const id=$('university').value;
+ $('year').innerHTML='<option value="">Loading…</option>';
+ if(!id){$('year').innerHTML='<option value="">Select university first</option>';return}
+ const r=await client.from('exam_years').select('id,year_label').eq('university_id',id).order('year_label',{ascending:false});
+ if(r.error){setStatus(r.error.message,true);return}
+ years=r.data||[];
+ $('year').innerHTML='<option value="">No year selected</option>'+years.map(x=>`<option value="${x.id}">${x.year_label}</option>`).join('');
+};
+function setStatus(msg,error=false){$('status').className='status'+(error?' danger':'');$('status').textContent=msg}
+$('questionForm').onsubmit=async e=>{
+ e.preventDefault(); setStatus('Saving…');
+ const university_id=$('university').value, exam_year_id=$('year').value||null, subject_id=$('subject').value;
+ const topicName=$('topic').value.trim();
+ let topic_id=null;
+ if(topicName){
+   const q=await client.from('topics').select('id').eq('subject_id',subject_id).eq('name',topicName).maybeSingle();
+   if(q.error){setStatus(q.error.message,true);return}
+   if(q.data) topic_id=q.data.id;
+   else {
+     const n=await client.from('topics').insert({subject_id,name:topicName}).select('id').single();
+     if(n.error){setStatus(n.error.message,true);return}
+     topic_id=n.data.id;
+   }
+ }
+ const row={
+   university_id,exam_year_id,subject_id,topic_id,
+   question_text:$('question').value.trim(),
+   option_a:$('a').value.trim(),option_b:$('b').value.trim(),
+   option_c:$('c').value.trim(),option_d:$('d').value.trim(),
+   correct_answer:$('answer').value,
+   explanation:$('explanation').value.trim()||null,
+   difficulty:$('difficulty').value,
+   question_type:$('type').value,
+   source:$('source').value.trim()||null,
+   verification_status:$('type').value==='Verified Past Question'?'Verified':'Unverified',
+   is_published:$('publish').checked
+ };
+ const r=await client.from('questions').insert(row);
+ if(r.error){setStatus(r.error.message,true);return}
+ setStatus('Question saved successfully.'); $('questionForm').reset(); $('difficulty').value='Medium';
+ await loadQuestions();
+};
+async function loadQuestions(){
+ const r=await client.from('questions').select('id,question_text,question_type,is_published,universities(name),subjects(name),exam_years(year_label)').order('created_at',{ascending:false}).limit(25);
+ if(r.error){$('questionRows').innerHTML='<tr><td colspan="6">'+r.error.message+'</td></tr>';return}
+ $('questionRows').innerHTML=(r.data||[]).map(q=>`<tr><td>${esc(q.question_text)}</td><td>${esc(q.universities?.name||'—')}</td><td>${esc(q.subjects?.name||'—')}</td><td>${esc(q.exam_years?.year_label||'—')}</td><td><span class="badge">${esc(q.question_type)}</span></td><td>${q.is_published?'Yes':'No'}</td></tr>`).join('')||'<tr><td colspan="6">No questions yet.</td></tr>';
+}
+function esc(s){return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
+load();
+</script>
+</body></html>
